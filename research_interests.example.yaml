@@ -1,0 +1,21 @@
+# 示例研究兴趣；请根据自己的研究方向修改后，放到 Notion 配置页的 YAML 代码块中。
+language: zh
+research_domains:
+  3D Vision:
+    priority: 5
+    keywords:
+      - novel view synthesis
+      - 3D reconstruction
+      - dynamic scene
+    arxiv_categories:
+      - cs.CV
+  World Model:
+    priority: 5
+    keywords:
+      - world model
+      - video generation
+    arxiv_categories:
+      - cs.CV
+      - cs.LG
+excluded_keywords:
+  - survey
