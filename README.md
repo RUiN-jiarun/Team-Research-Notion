@@ -2,7 +2,6 @@
 
 一组用于论文发现、阅读和图片提取的 Codex skills。以 Notion 为研究配置和笔记的持久存储：从 arXiv、Semantic Scholar 等来源获取资料，在临时目录处理，再直接写入 Notion；不需要 Obsidian 或本地论文数据库。
 
-> 本仓库由已有本地 skills 整理而成，参考了 [celestialdust/arxiv-notion-skills](https://github.com/celestialdust/arxiv-notion-skills) 的项目组织方式；不是其官方版本。当前仓库已初始化在本地，尚未关联远程仓库。
 
 ## 包含的 Skills
 
@@ -90,17 +89,22 @@ done
 2. 创建一个普通 Notion 页面，作为论文笔记父页面；在页面的 **连接 / Connections** 中添加该连接。
 3. 获取父页面的 UUID。父页面必须是已共享给连接的普通页面，而不是数据库 ID。
 
-### 2. 配置页面 ID
+### 2. 配置三个页面
 
-在安装后的 `~/.codex/skills/paper-analyze/` 中，将 `notion_settings.example.json` 复制为 `notion_settings.json`，填入父页面 UUID。如果配置页是父页面下名为 `Research Interests 配置` 的直接子页面，可以省略 `NOTION_RESEARCH_CONFIG_PAGE_ID`，由程序自动查找：
+先按下一节安全配置密钥，确保连接对研究兴趣、论文和日报三个页面都有读取、插入和更新权限。如果它们是同一团队空间下的并列页面，需要分别授权；授权一个页面不自动授权其兄弟页面。
 
-```json
-{
-  "NOTION_PARENT_PAGE_ID": "你的父页面 UUID"
-}
+安装后，在 Codex 中提供三个 Notion 页面链接（或 UUID），即可配置各自用途；也可以在终端运行：
+
+```bash
+python3 "$HOME/.codex/skills/paper-analyze/scripts/configure_notion.py" \
+  --research "研究兴趣页面链接" \
+  --papers "论文笔记父页面链接" \
+  --daily "每日推荐父页面链接"
 ```
 
-也可以通过 `NOTION_PARENT_PAGE_ID` 环境变量配置；分别设置 `NOTION_DAILY_PARENT_PAGE_ID` 和 `NOTION_PAPERS_PARENT_PAGE_ID` 可让日报和论文笔记使用不同父页面。`NOTION_RESEARCH_CONFIG_PAGE_ID` 可显式指定配置页面。环境变量优先于配置文件。个人 `notion_settings.json` 已加入 `.gitignore`。
+脚本先只读检查页面访问权限和研究配置 YAML，再将三个页面 ID 写入已忽略的本机 `notion_settings.json`；不保存密钥、不创建测试页面。**只读检查不能证明有写入权限**，首次写入时仍需验证。页面链接或 UUID 也可以直接写入配置文件，格式见 `paper-analyze/notion_settings.example.json`。
+
+`NOTION_PARENT_PAGE_ID` 仍可作为旧版的共同父页面后备；分页面配置优先于通用后备。同名环境变量优先于配置文件；若同名环境变量覆盖本次设置，配置脚本会提示。
 
 ### 3. 安全提供密钥
 
@@ -110,7 +114,7 @@ done
 
 ### 4. 创建研究兴趣配置页
 
-在论文父页面下新建名为 **`Research Interests 配置`** 的子页面，放入一个语言为 YAML 的代码块。可参考仓库里的 `research_interests.example.yaml`，设置 `language`、`research_domains`、关键词、类别、优先级和 `excluded_keywords`。配置页应恰好包含一个 YAML 代码块；不要把密钥写入该页面。
+使用你配置的研究兴趣页面，并在其中放入恰好一个语言为 YAML 的代码块。若未显式配置研究兴趣页面，程序仍可在论文父页面下查找名为 **`Research Interests 配置`** 的直接子页面。可参考仓库里的 `research_interests.example.yaml`，设置 `language`、`research_domains`、关键词、类别、优先级和 `excluded_keywords`。配置页应恰好包含一个 YAML 代码块；不要把密钥写入该页面。
 
 ## 使用示例
 
@@ -127,6 +131,7 @@ $extract-paper-images 2610.27604
 
 ```bash
 python3 paper-analyze/scripts/notion_store.py list
+python3 paper-analyze/scripts/notion_store.py list --kind daily
 python3 paper-analyze/scripts/notion_store.py find --arxiv-id 2610.27604
 ```
 

@@ -61,7 +61,8 @@ def notion_token():
 def parent_id(kind):
     key = 'NOTION_DAILY_PARENT_PAGE_ID' if kind == 'daily' else 'NOTION_PAPERS_PARENT_PAGE_ID'
     config = settings()
-    return os.environ.get(key) or os.environ.get('NOTION_PARENT_PAGE_ID') or config.get(key) or config.get('NOTION_PARENT_PAGE_ID')
+    # A role-specific destination beats a generic fallback, regardless of source.
+    return os.environ.get(key) or config.get(key) or os.environ.get('NOTION_PARENT_PAGE_ID') or config.get('NOTION_PARENT_PAGE_ID')
 
 
 class NotionError(Exception):
@@ -86,10 +87,29 @@ def request(method, path, token, data=None, content_type='application/json'):
 
 
 def normalize_id(value):
+    """Accept a page UUID or an official Notion page link (never a query-string ID)."""
+    if not isinstance(value, str):
+        raise NotionError('Provide a Notion page URL or page UUID.')
+    value = value.strip()
     try:
         return str(uuid.UUID(value))
-    except (ValueError, AttributeError, TypeError):
-        raise NotionError('Parent page ID must be a Notion page UUID (not a URL or database ID).')
+    except (ValueError, AttributeError):
+        pass
+    url = urllib.parse.urlparse(value)
+    host = (url.hostname or '').lower()
+    allowed = {'notion.so', 'www.notion.so', 'notion.com', 'www.notion.com', 'app.notion.com'}
+    if url.scheme != 'https' or not (host in allowed or host.endswith('.notion.site')):
+        raise NotionError('Page URL must be an official HTTPS Notion link or a UUID.')
+    path = urllib.parse.unquote(url.path).rstrip('/')
+    # Notion page links end with a 32-character or hyphenated UUID. Ignore query
+    # parameters and fragments so a block ID cannot replace the page ID.
+    match = re.search(r'(?:^|[-/])([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32})$', path)
+    if not match:
+        raise NotionError('The Notion page link does not contain a page UUID.')
+    try:
+        return str(uuid.UUID(match.group(1)))
+    except ValueError as exc:
+        raise NotionError('Invalid Notion page UUID.') from exc
 
 
 def safe_image_path(ref, note, vault):

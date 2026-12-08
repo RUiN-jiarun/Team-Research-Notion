@@ -1,6 +1,6 @@
 ---
 name: paper-analyze
-description: 深度分析 arXiv 论文、公开 PDF、本地 PDF、研究项目页、技术博客或 Notion 笔记，以证据和图片为依据直接写入 Notion。Use when the user supplies a paper, research source, or existing Notion note for analysis or evaluation.
+description: 深度分析 arXiv 论文、公开 PDF、本地 PDF、研究项目页、技术博客或 Notion 笔记，以证据和图片为依据直接写入 Notion。Use when the user supplies a paper, research source, or existing Notion note for analysis or evaluation, or asks to configure Notion destination pages.
 ---
 
 # Notion 多来源深度分析
@@ -12,6 +12,10 @@ description: 深度分析 arXiv 论文、公开 PDF、本地 PDF、研究项目�
 Notion 是笔记和研究配置的唯一持久存储；不得读取或写入 Obsidian Vault、本地数据库、已有本地论文目录或旧 JSON 缓存。用户明确提供本地 PDF 作为输入时仅只读访问该文件。允许在临时目录生成本次的中间文件和图像，结束后清理，不把中间文件当知识库。
 
 读取 [references/notion.md](references/notion.md) 获取连接与直接读写方式；Notion 不可访问时停止并报告，不改写本地副本冒充成功。
+
+## 配置三个页面链接
+
+用户提供研究兴趣、论文笔记和每日推荐三个 Notion 页面链接要求配置时，读取 [references/notion.md](references/notion.md)，用 `configure_notion.py` 的 `--research`、`--papers`、`--daily` 参数分别配置；确认三个链接角色，不需要用户手工提取 UUID。仅进行只读预检和本机配置，不自动创建笔记。若缺少连接权限或密钥，解释需要授权的具体页面；不能把读取成功当成写入成功。
 
 ## 流程
 

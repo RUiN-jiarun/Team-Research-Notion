@@ -32,6 +32,11 @@ class StoreTest(unittest.TestCase):
    payload=req.call_args.args[3]; self.assertEqual(payload['type'],'insert_content'); self.assertEqual(payload['insert_content']['position']['type'],'end')
    self.assertEqual(payload['insert_content']['content'],'## Supplement\n\nNew evidence.\n')
    self.assertNotIn('replace_content',payload)
+ def test_daily_list_uses_daily_parent(self):
+  output=io.StringIO()
+  with mock.patch.object(store,'token',return_value='t'), mock.patch.object(store.n,'parent_id',return_value='daily-parent') as parent, mock.patch.object(store.n,'normalize_id',side_effect=lambda x:x), mock.patch.object(store,'walk_pages',return_value=[]) as walk, mock.patch.object(sys,'argv',['store','list','--kind','daily']), contextlib.redirect_stdout(output):
+   rc=store.main()
+  self.assertEqual(rc,0); parent.assert_called_once_with('daily'); walk.assert_called_once_with('daily-parent','t'); self.assertEqual(json.loads(output.getvalue()),[])
  def test_no_false_success_if_remote_search_fails(self):
   with mock.patch.object(store,'walk_pages',side_effect=store.n.NotionError('offline')):
    with self.assertRaises(store.n.NotionError): store.find_notes('t','p',paper_id='1234.5678')

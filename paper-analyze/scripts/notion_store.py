@@ -103,12 +103,12 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__); sub=parser.add_subparsers(dest='cmd',required=True)
     cfg=sub.add_parser('config'); cfg.add_argument('--output',required=True,help='Temporary YAML output path')
     search=sub.add_parser('find'); search.add_argument('--arxiv-id',default=''); search.add_argument('--title',default=''); search.add_argument('--source-url',default=''); search.add_argument('--document-id',default='')
-    sub.add_parser('list')
+    listing=sub.add_parser('list'); listing.add_argument('--kind', choices=('paper','daily'), default='paper')
     read=sub.add_parser('read'); read.add_argument('--page-id',required=True)
     append=sub.add_parser('append'); append.add_argument('--page-id',required=True); append.add_argument('--input',required=True); append.add_argument('--work-dir',required=True)
     args=parser.parse_args()
     try:
-        tok=token(); parent=n.parent_id('paper')
+        tok=token(); parent=n.parent_id(args.kind if args.cmd == 'list' else 'paper')
         if not parent: raise n.NotionError('Missing Notion parent page ID.')
         parent=n.normalize_id(parent)
         if args.cmd=='config':

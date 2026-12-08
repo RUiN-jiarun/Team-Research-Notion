@@ -4,7 +4,8 @@
 
 ## 连接
 
-- 目标父页面 UUID 和研究配置页 UUID 在同一 skill 目录的 `notion_settings.json`，不是密钥；`NOTION_PARENT_PAGE_ID`、`NOTION_DAILY_PARENT_PAGE_ID`、`NOTION_PAPERS_PARENT_PAGE_ID`、`NOTION_RESEARCH_CONFIG_PAGE_ID` 环境变量可覆盖。
+- 用户提供三个页面链接时，运行 `configure_notion.py --research "<研究兴趣页面链接>" --papers "<论文父页面链接>" --daily "<日报父页面链接>"`。脚本会先只读验证三个页面及配置 YAML，再保存本机 `notion_settings.json`；不存储密钥，不创建 Notion 页面。若没有读取权限或找不到 YAML 代码块则停止，不能声称配置成功。
+- 研究配置、论文和日报分别使用 `NOTION_RESEARCH_CONFIG_PAGE_ID`、`NOTION_PAPERS_PARENT_PAGE_ID` 和 `NOTION_DAILY_PARENT_PAGE_ID`（支持页面 URL 或 UUID）；旧的 `NOTION_PARENT_PAGE_ID` 是通用后备。分页面值优先于通用后备，同名环境变量优先于配置文件；配置工具会报告同名环境变量冲突。
 - 凭据优先读取进程环境 `NOTION_TOKEN` 或 `NOTION_API_KEY`；未设置时从 macOS 钥匙串的 `codex-paper-notion` 服务读取。不要输出、记录或写入文件。缺失时说明需安全配置，不向用户索取明文密钥。
 - 连接对父页面及子页面需有读取、插入和更新权限。Notion 配置页包含一个 YAML 代码块；修改研究兴趣时直接修改该远程页面，不改搜索评分代码。
 - 使用已安装项目依赖（包括 PyYAML、requests、PyMuPDF 和 Pillow）的 Python 运行脚本。
@@ -15,6 +16,7 @@
 P="$HOME/.codex/skills/paper-analyze/scripts"
 <python> "$P/notion_store.py" config --output "<work>/research.yaml"
 <python> "$P/notion_store.py" list
+<python> "$P/notion_store.py" list --kind daily
 <python> "$P/notion_store.py" find --arxiv-id "<id>"  # 也可 --title、--document-id、--source-url
 <python> "$P/notion_store.py" read --page-id "<page-uuid>"
 ```
