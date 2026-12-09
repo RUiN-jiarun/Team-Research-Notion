@@ -5,6 +5,7 @@
 *.pem
 *.key
 paper-analyze/notion_settings.json
+paper-analyze/outline_settings.json
 
 # Python environments and caches
 .venv/

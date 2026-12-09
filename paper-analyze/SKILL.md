@@ -1,7 +1,11 @@
 ---
 name: paper-analyze
-description: 深度分析 arXiv 论文、公开 PDF、本地 PDF、研究项目页、技术博客或 Notion 笔记，以证据和图片为依据直接写入 Notion。Use when the user supplies a paper, research source, or existing Notion note for analysis or evaluation, or asks to configure Notion destination pages.
+description: 深度分析 arXiv 论文、公开 PDF、本地 PDF、研究项目页、技术博客或 Notion 笔记，以证据和图片为依据直接写入 Outline 或 Notion。Use when the user supplies a paper, research source, or existing knowledge-base note for analysis or evaluation, or asks to configure destinations.
 ---
+
+# 存储后端路由
+
+当用户明确要求使用 Outline，或同目录下 `outline_settings.json` 已存在且用户没有指定其他后端时，读取 [references/outline.md](references/outline.md) 并按其中的 **Outline 论文分析流程**执行；不得执行下方仅适用于 Notion 的读写、回退或查重。检索来源、完整阅读、图片筛选和评价标准与原流程完全一致。若尚未配置 Outline，先说明需要 API 授权；不可悄悄写入 Notion 冒充迁移成功。用户明确要求 Notion 时或未配置 Outline 时保留以下 Notion 流程。
 
 # Notion 多来源深度分析
 

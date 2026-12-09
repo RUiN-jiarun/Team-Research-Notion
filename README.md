@@ -150,3 +150,7 @@ python3 -m unittest discover -s paper-analyze/tests -v
 本仓库不包含用户的 Notion 页面 ID、研究笔记、个人研究配置或凭据。发布到远程之前，请再次检查 `git status` 和待提交内容；不要将密钥、`.env`、个人设置文件或生成的论文内容加入版本控制。
 
 此仓库目前未声明开源许可证；如准备公开发布，请先确认依赖、引用内容的使用权限，并选择适当许可证。
+
+## 可选：Outline 后端
+
+本仓库支持将论文笔记和日报写入 Outline。首次需要为 Outline 配置 API 密钥并初始化远程研究配置；详见 `paper-analyze/references/outline.md`。原有 Notion 配置保留，用户指定 Notion 时仍可使用。`outline_settings.json` 仅存目标 ID 和服务地址，不提交版本库；API 密钥使用环境变量或 macOS 钥匙串，不存入配置文件。

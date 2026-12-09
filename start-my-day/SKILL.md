@@ -1,7 +1,11 @@
 ---
 name: start-my-day
-description: 依据用户的研究兴趣搜索 arXiv 与 Semantic Scholar，生成每日论文推荐并直接写入 Notion。Use when the user asks to start the day, create a daily paper brief, or generate recommendations for a specific date.
+description: 依据用户的研究兴趣搜索 arXiv 与 Semantic Scholar，生成每日论文推荐并直接写入 Outline 或 Notion。Use when the user asks to start the day, create a daily paper brief, or generate recommendations for a specific date.
 ---
+
+# 存储后端路由
+
+当用户明确要求使用 Outline，或 `../paper-analyze/outline_settings.json` 已存在且用户未指定其他后端时，读取 `../paper-analyze/references/outline.md` 的 **每日推荐流程**，原搜索脚本与评分规则不变；不得执行下面的 Notion 读写步骤，也不要失败后回退到 Notion。用户明确要求 Notion 时或尚未配置 Outline 时保留以下 Notion 流程。
 
 # Notion 每日论文推荐
 
