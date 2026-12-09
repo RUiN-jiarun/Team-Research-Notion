@@ -69,14 +69,14 @@ class OutlineTests(unittest.TestCase):
    def getinfo(base,token,did):
     marker=re.search(r'OUTLINE_IMAGE_[0-9a-f]+',calls[0]).group(0)
     return {'text':calls[0],'revision':7}
-   with mock.patch.object(c,'pages',return_value=[]),mock.patch.object(c,'create_doc',side_effect=create),mock.patch.object(c,'upload',return_value='/api/attachments.redirect?id=uuid'),mock.patch.object(c,'info',side_effect=getinfo),mock.patch.object(c,'api',return_value={'data':{}}) as api:
+   with mock.patch.object(c,'find_papers',return_value=[]),mock.patch.object(c,'ensure_topic_collection',return_value={'id':'topic'}),mock.patch.object(c,'confirm_visible',return_value=True),mock.patch.object(c,'create_doc',side_effect=create),mock.patch.object(c,'upload',return_value='/api/attachments.redirect?id=uuid'),mock.patch.object(c,'info',side_effect=getinfo),mock.patch.object(c,'api',return_value={'data':{}}) as api:
     result=c.publish('http://localhost:13030','token',cfg,'paper','Paper',note,work)
    self.assertEqual(result['status'],'created'); self.assertEqual(result['images_uploaded'],1)
    payload=api.call_args.args[3]; self.assertEqual(payload['editMode'],'patch'); self.assertEqual(payload['lastRevision'],7)
  def test_image_failure_leaves_explicit_partial_result(self):
   with tempfile.TemporaryDirectory() as d:
    work=Path(d).resolve(); (work/'img.png').write_bytes(b'png'); note=work/'note.md'; note.write_text('![x](img.png)\n'); cfg={'papers_id':'p','daily_id':'d','collection_id':'c'}
-   with mock.patch.object(c,'pages',return_value=[]),mock.patch.object(c,'create_doc',return_value={'id':'id','url':'/doc/test'}),mock.patch.object(c,'upload',side_effect=c.OutlineError('failure')):
+   with mock.patch.object(c,'find_papers',return_value=[]),mock.patch.object(c,'ensure_topic_collection',return_value={'id':'topic'}),mock.patch.object(c,'confirm_visible',return_value=True),mock.patch.object(c,'create_doc',return_value={'id':'id','url':'/doc/test'}),mock.patch.object(c,'upload',side_effect=c.OutlineError('failure')):
     result=c.publish('http://localhost:13030','t',cfg,'paper','paper',note,work)
    self.assertEqual(result['status'],'partial'); self.assertTrue(result['warnings'])
  def test_metadata_dedup_does_not_use_citations(self):
@@ -87,7 +87,7 @@ class OutlineTests(unittest.TestCase):
  def test_find_supports_non_arxiv_source(self):
   docs=[{'id':'d','title':'A project report','parentDocumentId':'p','url':'/doc/a'}]; cfg={'collection_id':'c','papers_id':'p'}
   md={'text':'+++++\n📋 元数据\n\n```yaml\ndocument_id: "url-123"\nsource_url: "https://example.com/research"\ntitle: "A project report"\n```\n+++++'}
-  with mock.patch.object(c,'pages',return_value=docs),mock.patch.object(c,'info',return_value=md):
+  with mock.patch.object(c,'paper_documents',return_value=[({'name':'3D Vision'},d) for d in docs]),mock.patch.object(c,'info',return_value=md):
    self.assertEqual(c.find_papers('http://localhost:13030','t',cfg,source_url='https://example.com/research')[0]['id'],'d')
    self.assertEqual(c.find_papers('http://localhost:13030','t',cfg,document_id='url-123')[0]['id'],'d')
  def test_append_uses_revision_and_does_not_replace(self):
@@ -96,10 +96,74 @@ class OutlineTests(unittest.TestCase):
    with mock.patch.object(c,'info',return_value={'text':'原文','revision':4}),mock.patch.object(c,'api',return_value={'data':{}}) as req:
     result=c.append('http://localhost:13030','token','doc',note,work)
    self.assertEqual(result['status'],'appended'); body=req.call_args.args[3]; self.assertEqual(body['editMode'],'append'); self.assertEqual(body['lastRevision'],4)
+ def test_topic_inference_and_user_override_are_conservative(self):
+  self.assertEqual(c.infer_topic('Controllable World Action Model',{}),'WAM')
+  self.assertEqual(c.infer_topic('A World Model for Robotics',{}),'WM')
+  self.assertEqual(c.infer_topic('Efficient 3D Gaussian Splatting',{'domain':'3D Vision'}),'GS')
+  self.assertEqual(c.infer_topic('ChronoLatent: Novel View Synthesis',{'domain':'3D Vision'}),'3D Vision')
+  self.assertEqual(c.infer_topic('Gaussian Noise for Efficient Sampling',{}),'其他')
+  self.assertEqual(c.normalize_topic('world action model'),'WAM')
+  self.assertEqual(c.normalize_topic('World Model'),'WM')
+  self.assertEqual(c.normalize_topic('Gaussian Splatting'),'GS')
+  with self.assertRaises(c.OutlineError): c.normalize_topic('../unsafe')
+ def test_scope_discovers_legacy_standard_and_marked_custom(self):
+  cfg={'collection_id':'legacy','papers_id':'paper-root'}
+  collections=[{'id':'legacy','name':'论文研究'}, {'id':'w','name':'wm'}, {'id':'other','name':'Private'}, {'id':'x','name':'Robot Research','description':c.TOPIC_MARKER}]
+  documents={'legacy':[{'id':'old','parentDocumentId':'paper-root'},{'id':'daily','parentDocumentId':'daily-root'}], 'w':[{'id':'new','parentDocumentId':None}], 'x':[{'id':'custom','parentDocumentId':None}]}
+  def fake_pages(base,token,method,extra=None):
+   return collections if method=='collections.list' else documents[extra['collectionId']]
+  with mock.patch.object(c,'pages',side_effect=fake_pages): pairs=c.paper_documents('b','t',cfg)
+  self.assertEqual({doc['id'] for _,doc in pairs},{'old','new','custom'})
+ def test_unavailable_legacy_collection_fails_closed(self):
+  with mock.patch.object(c,'pages',return_value=[]):
+   with self.assertRaises(c.OutlineError):c.paper_collections('b','t',{'collection_id':'legacy'})
+ def test_topic_collection_create_and_reuse(self):
+  with mock.patch.object(c,'pages',return_value=[{'id':'w','name':'WM','permission':'read'}]),mock.patch.object(c,'api') as api:
+   self.assertEqual(c.ensure_topic_collection('b','t','World Model')['id'],'w');api.assert_not_called()
+  with mock.patch.object(c,'pages',return_value=[]),mock.patch.object(c,'api',return_value={'data':{'id':'g','name':'GS'}}) as api:
+   self.assertEqual(c.ensure_topic_collection('b','t','GS')['id'],'g')
+   payload=api.call_args.args[3];self.assertEqual(payload['permission'],'read_write');self.assertIn(c.TOPIC_MARKER,payload['description'])
+  with mock.patch.object(c,'pages',return_value=[{'id':'c','name':'Custom Topic','description':''}]):
+   with self.assertRaises(c.OutlineError):c.ensure_topic_collection('b','t','Custom Topic')
+ def test_duplicate_is_found_across_topic_and_legacy(self):
+  cfg={'collection_id':'legacy','papers_id':'paper-root'}
+  docs=[({'id':'legacy','name':'论文研究','legacy':True},{'id':'old','title':'Paper (2610.27604)','url':'/doc/old'}),({'id':'wm','name':'WM','legacy':False},{'id':'new','title':'Other','url':'/doc/new'})]
+  with mock.patch.object(c,'paper_documents',return_value=docs),mock.patch.object(c,'metadata_from_doc',return_value={}) as info:
+   result=c.find_papers('http://localhost:13030','t',cfg,arxiv_id='2610.27604')
+  self.assertEqual(result[0]['id'],'old');self.assertEqual(result[0]['collection'],'论文研究')
+ def test_publish_auto_routes_and_duplicate_never_creates_collection(self):
+  with tempfile.TemporaryDirectory() as d:
+   work=Path(d).resolve();note=work/'note.md';note.write_text('---\ndomain: "World Action Model"\n---\n# test\n')
+   cfg={'papers_id':'p','daily_id':'d','collection_id':'legacy'}
+   with mock.patch.object(c,'find_papers',return_value=[]),mock.patch.object(c,'ensure_topic_collection',return_value={'id':'wam'}) as ensure,mock.patch.object(c,'confirm_visible',return_value=True),mock.patch.object(c,'create_doc',return_value={'id':'doc','url':'/doc/x'}) as create:
+    result=c.publish('http://localhost:13030','t',cfg,'paper','Motion Policy',note,work)
+   ensure.assert_called_once_with('http://localhost:13030','t','WAM');self.assertEqual(create.call_args.args[-2:],('wam',None));self.assertEqual(result['topic'],'WAM')
+   with mock.patch.object(c,'find_papers',return_value=[{'id':'old','title':'Motion Policy','collection':'GS','url':'/doc/old'}]),mock.patch.object(c,'ensure_topic_collection') as ensure,mock.patch.object(c,'create_doc') as create:
+    result=c.publish('http://localhost:13030','t',cfg,'paper','Motion Policy',note,work,topic='WAM')
+   self.assertEqual(result['status'],'exists');ensure.assert_not_called();create.assert_not_called()
+ def test_visibility_wait_is_read_only_and_bounded(self):
+  responses=[[], [{'id':'topic'}], [], [{'id':'topic'}], [{'id':'doc'}]]
+  with mock.patch.object(c,'pages',side_effect=responses),mock.patch.object(c.time,'sleep'):
+   self.assertTrue(c.confirm_visible('b','t','topic','doc',attempts=4,delay=0))
+  with mock.patch.object(c,'pages',return_value=[]),mock.patch.object(c.time,'sleep'):
+   self.assertFalse(c.confirm_visible('b','t','topic','doc',attempts=2,delay=0))
+ def test_unconfirmed_visibility_is_partial_not_success(self):
+  with tempfile.TemporaryDirectory() as d:
+   work=Path(d).resolve(); note=work/'n.md'; note.write_text('test')
+   cfg={'papers_id':'p','daily_id':'d','collection_id':'legacy'}
+   with mock.patch.object(c,'find_papers',return_value=[]),mock.patch.object(c,'ensure_topic_collection',return_value={'id':'topic'}),mock.patch.object(c,'create_doc',return_value={'id':'doc','url':'/doc/x'}),mock.patch.object(c,'confirm_visible',return_value=False):
+    result=c.publish('http://localhost:13030','t',cfg,'paper','test',note,work)
+   self.assertEqual(result['status'],'partial');self.assertIn('inspect before retrying',result['warnings'][0])
+ def test_daily_route_remains_unchanged(self):
+  with tempfile.TemporaryDirectory() as d:
+   work=Path(d).resolve();note=work/'daily.md';note.write_text('# Daily');cfg={'papers_id':'p','daily_id':'daily','collection_id':'legacy'}
+   with mock.patch.object(c,'pages',return_value=[]),mock.patch.object(c,'confirm_visible',return_value=True),mock.patch.object(c,'create_doc',return_value={'id':'daily-doc','url':'/doc/d'}) as create,mock.patch.object(c,'ensure_topic_collection') as ensure:
+    result=c.publish('http://localhost:13030','t',cfg,'daily','2026-12-09论文推荐',note,work)
+   self.assertEqual(create.call_args.args[-2:],('legacy','daily'));self.assertEqual(result['status'],'created');ensure.assert_not_called()
  def test_existing_document_is_not_overwritten(self):
   with tempfile.TemporaryDirectory() as d:
    work=Path(d).resolve(); note=work/'n.md'; note.write_text('x'); cfg={'papers_id':'p','daily_id':'d','collection_id':'c'}
-   with mock.patch.object(c,'pages',return_value=[{'id':'old','title':'Paper','parentDocumentId':'p','url':'/doc/old'}]),mock.patch.object(c,'create_doc') as create:
+   with mock.patch.object(c,'find_papers',return_value=[{'id':'old','title':'Paper','collection':'WM','url':'http://localhost:13030/doc/old'}]),mock.patch.object(c,'create_doc') as create:
     result=c.publish('http://localhost:13030','t',cfg,'paper','Paper',note,work)
    create.assert_not_called(); self.assertEqual(result['status'],'exists')
 

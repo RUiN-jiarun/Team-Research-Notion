@@ -12,14 +12,14 @@ P="$HOME/.codex/skills/paper-analyze/scripts"
 <python> "$P/outline_client.py" init --url "http://localhost:13030" --research-file "<work>/research.yaml"
 ```
 
-初始化创建或复用“论文研究”文档集与三个根文档“Research Interests 配置”“Paper Notes”“Daily Arxiv”。**新建文档集授予工作区成员读写权限**以便共创；已有同名内容不会被覆盖。不得将凭据上传到配置页。成功后保存无密钥的 `outline_settings.json`，从此默认使用 Outline，不自动回退到 Notion。失败时保留远程现有数据；超时先检查，再决定是否重试。
+初始化创建或复用“论文研究”文档集与三个根文档“Research Interests 配置”“Paper Notes”“Daily Arxiv”。现有 Paper Notes 是历史位置；新论文会按主要课题写入单独的文档集，不自动移动既有笔记。**新建文档集授予工作区成员读写权限**以便共创；已有同名内容不会被覆盖。不得将凭据上传到配置页。成功后保存无密钥的 `outline_settings.json`，从此默认使用 Outline，不自动回退到 Notion。失败时保留远程现有数据；超时先检查，再决定是否重试。
 
 ```bash
 <python> "$P/outline_client.py" config --output "<work>/research.yaml"
 <python> "$P/outline_client.py" list
 <python> "$P/outline_client.py" find --arxiv-id "<id>"  # 也可按 --document-id、--source-url、--title 查重
 <python> "$P/outline_client.py" read --id "<uuid>"
-<python> "$P/outline_client.py" publish --kind paper --title "<论文标题 (arxiv-id)>" --work-dir "<work>" --note "<work>/note.md"
+<python> "$P/outline_client.py" publish --kind paper --topic "<主要课题>" --title "<论文标题 (arxiv-id)>" --work-dir "<work>" --note "<work>/note.md"
 <python> "$P/outline_client.py" publish --kind daily --title "<日期论文推荐>" --work-dir "<work>" --note "<work>/daily.md"
 <python> "$P/outline_client.py" append --id "<uuid>" --work-dir "<work>" --note "<work>/supplement.md"
 ```
@@ -30,7 +30,19 @@ P="$HOME/.codex/skills/paper-analyze/scripts"
 
 ## Outline 论文分析流程
 
-保持主 skill 的研究、评价和证据规则；使用同一个 `resolve_source.py`、`generate_note.py --output-file` 和图像提取脚本。先用 `find` 按 arXiv ID、document_id、来源 URL 或标题在 Outline 查重，读取匹配内容以免覆盖；用 `config` 获取远程研究偏好。生成带 `![说明](images/文件.png)` 的临时笔记，题名含 arXiv ID，然后用 `publish --kind paper` 上传。查重或连接失败时停止；已有笔记仅在明确要求时使用 `append`。输出 Outline 文档链接、图片上传状态和证据边界。
+保持主 skill 的研究、评价和证据规则；使用同一个 `resolve_source.py`、`generate_note.py --output-file` 和图像提取脚本。先用 `find` 按 arXiv ID、document_id、来源 URL 或标题跨课题文档集及旧 Paper Notes 查重，读取匹配内容以免覆盖；用 `config` 获取远程研究偏好。
+
+阅读全文后根据**研究目标和核心方法**选一个最主要课题，并将结果传给 `publish --kind paper --topic "<课题>"`。用户明确指定课题时优先尊重；多主题选择主要贡献而不是简单匹配关键词：
+
+- `WAM`：动作条件、策略/交互或世界动作模型是主要研究内容。
+- `WM`：世界状态或环境动态的建模、预测是主要目标；普通动态场景渲染不自动等同于世界模型。
+- `GS`：Gaussian Splatting / 3D 或 4D Gaussian 表示是核心方法；普通高斯噪声或仅作辅助监督的 Gaussian 不足以归入 GS。
+- `3D Vision`：以三维重建、深度、几何或新视角合成为主要目标且不以上述更具体方向为主。
+- 其他方向可选已配置的具体领域名，例如 `Diffusion Models`、`Multimodal & Vision-Language`、`Agents & Autonomous Systems`、`Reinforcement Learning`、`Foundation Models & LLM`；难以判断时使用 `其他`，不要硬猜。
+
+例如 ChronoLatent 主要是动态新视角合成；其 Gaussian 头只是辅助监督，应优先归到 `3D Vision` 而不是 `GS`。分类用于组织，不改变阅读、评分或分析结果。生成带 `![说明](images/文件.png)` 的临时笔记，题名含 arXiv ID。脚本在目标课题文档集不存在时创建工作区成员可读写的文档集；已有同名文档集的权限不变。若未传 `--topic`，脚本仅按标题和 frontmatter 的 domain 保守回退，不保证等同完整语义判断。
+
+查重或连接失败时停止；已有笔记仅在明确要求时使用 `append`，**不自动移动旧笔记**。输出实际课题文档集、链接、图片上传状态和证据边界。新文档创建后会等待其在列表可见；如果返回 `partial`，先检查文档是否存在再重试。并发检查并非原子操作，多人同时上传同一论文仍可能产生重复。
 
 ## 每日推荐流程
 

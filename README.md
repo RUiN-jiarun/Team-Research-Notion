@@ -153,4 +153,4 @@ python3 -m unittest discover -s paper-analyze/tests -v
 
 ## 可选：Outline 后端
 
-本仓库支持将论文笔记和日报写入 Outline。首次需要为 Outline 配置 API 密钥并初始化远程研究配置；详见 `paper-analyze/references/outline.md`。原有 Notion 配置保留，用户指定 Notion 时仍可使用。`outline_settings.json` 仅存目标 ID 和服务地址，不提交版本库；API 密钥使用环境变量或 macOS 钥匙串，不存入配置文件。
+本仓库支持将论文笔记和日报写入 Outline。论文按主要课题（如 WM、WAM、GS、3D Vision）自动写入对应文档集，旧笔记不自动移动；日报仍写入原有 Daily Arxiv。首次需要为 Outline 配置 API 密钥并初始化远程研究配置；详见 `paper-analyze/references/outline.md`。原有 Notion 配置保留，用户指定 Notion 时仍可使用。`outline_settings.json` 仅存目标 ID 和服务地址，不提交版本库；API 密钥使用环境变量或 macOS 钥匙串，不存入配置文件。

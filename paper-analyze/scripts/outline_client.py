@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -227,7 +228,7 @@ def upload(base,token,doc_id,path):
 
 def metadata_fields(block):
     values={}
-    for key in ('document_id','arxiv_id','source_type','source_url','title'):
+    for key in ('document_id','arxiv_id','source_type','source_url','title','domain'):
         field=re.search(r'(?m)^'+key+r':\s*(.*?)\s*$',block)
         if field:
             value=field.group(1).strip()
@@ -254,20 +255,123 @@ def norm_title(value):
     return re.sub(r'\s+',' ',re.sub(r'[^\w\s]',' ',value or '',flags=re.UNICODE)).strip().casefold()
 
 
+# These are the standard research interests; nonstandard topics created by this
+# skill are identified by a collection description marker, not by local state.
+TOPIC_NAMES = ('WM','WAM','GS','3D Vision','Diffusion Models',
+               'Multimodal & Vision-Language','Agents & Autonomous Systems',
+               'Reinforcement Learning','Foundation Models & LLM','其他')
+TOPIC_MARKER = '[paper-research-topic]'
+
+
+def normalize_topic(value):
+    if not isinstance(value,str): raise OutlineError('Topic must be a string.')
+    value=re.sub(r'\s+',' ',value).strip()
+    aliases={
+        'wm':'WM','world model':'WM','world models':'WM','世界模型':'WM',
+        'wam':'WAM','world action model':'WAM','world action models':'WAM','世界动作模型':'WAM',
+        'gs':'GS','3dgs':'GS','4dgs':'GS','gaussian splatting':'GS','高斯泼溅':'GS',
+        '3d vision':'3D Vision','三维视觉':'3D Vision',
+        'diffusion':'Diffusion Models','diffusion models':'Diffusion Models','扩散模型':'Diffusion Models',
+    }
+    canonical=aliases.get(value.casefold())
+    if not canonical:
+        canonical=next((x for x in TOPIC_NAMES if x.casefold()==value.casefold()),None)
+    if canonical:return canonical
+    if not value or len(value)>60 or any(not (c.isalnum() or c in ' &+-_') for c in value):
+        raise OutlineError('Topic must be a short, plain collection name.')
+    if value.casefold() in ('论文研究','paper notes','daily arxiv','research interests 配置'):
+        raise OutlineError('The topic name conflicts with a reserved workspace document.')
+    return value
+
+
+def note_metadata(text):
+    lines=text.splitlines()
+    if not lines or lines[0].lstrip('\ufeff').strip()!='---':return {}
+    end=next((i for i in range(1,len(lines)) if lines[i].strip()=='---'),None)
+    return metadata_fields('\n'.join(lines[1:end])) if end is not None else {}
+
+
+def infer_topic(title,metadata):
+    # Conservative deterministic fallback. The agent should provide --topic
+    # after assessing the full paper; mentions in body/related work are ignored.
+    t=(title or '').casefold()
+    if re.search(r'\b(world action models?|wam)\b',t):return 'WAM'
+    if re.search(r'\b(world models?|world modeling|world modelling)\b',t):return 'WM'
+    if re.search(r'\b(3dgs|4dgs|gaussian splatting|gaussian splats?|3d gaussians?)\b',t):return 'GS'
+    domain=(metadata or {}).get('domain','').strip()
+    if domain:return normalize_topic(domain)
+    if re.search(r'\b(3d vision|novel view synthesis|3d reconstruction)\b',t):return '3D Vision'
+    return '其他'
+
+
+def paper_collections(base,token,cfg):
+    """Discover shared topic collections and the old Paper Notes location."""
+    collections=pages(base,token,'collections.list'); found=[]; seen=set()
+    for col in collections:
+        cid=col.get('id'); name=col.get('name',''); description=col.get('description') or ''
+        is_legacy=cid==cfg['collection_id']
+        is_topic=(name.casefold() in {x.casefold() for x in TOPIC_NAMES} or TOPIC_MARKER in description)
+        if cid and cid not in seen and not col.get('archivedAt') and not col.get('deletedAt') and (is_legacy or is_topic):
+            found.append({'id':cid,'name':name,'legacy':is_legacy}); seen.add(cid)
+    if cfg['collection_id'] not in seen:
+        # Access loss is an error, never assume the old collection contains no papers.
+        raise OutlineError('The original research collection is not accessible; cannot safely deduplicate.')
+    return found
+
+
+def paper_documents(base,token,cfg):
+    docs=[]
+    for col in paper_collections(base,token,cfg):
+        items=pages(base,token,'documents.list',{'collectionId':col['id']})
+        for doc in items:
+            if doc.get('deletedAt') or doc.get('archivedAt'): continue
+            if col['legacy'] and doc.get('parentDocumentId')!=cfg['papers_id']:continue
+            docs.append((col,doc))
+    return docs
+
+
+def ensure_topic_collection(base,token,topic):
+    topic=normalize_topic(topic)
+    collections=pages(base,token,'collections.list')
+    found=[x for x in collections if x.get('name','').casefold()==topic.casefold() and not x.get('archivedAt') and not x.get('deletedAt')]
+    if len(found)>1:raise OutlineError('Multiple topic collections have the same name; resolve before publishing.')
+    if found:
+        existing=found[0]
+        if topic.casefold() not in {x.casefold() for x in TOPIC_NAMES} and TOPIC_MARKER not in (existing.get('description') or ''):
+            raise OutlineError('A same-named unmanaged topic collection exists; choose a standard topic or review it first.')
+        return existing
+    # Do not alter pre-existing collections; newly created ones carry a marker so
+    # other team members can discover and deduplicate custom research topics.
+    data=api(base,token,'collections.create',{'name':topic,'description':TOPIC_MARKER+' 论文主题文档集',
+             'permission':'read_write','sharing':False}).get('data') or {}
+    if not data.get('id'):raise OutlineError('Topic collection creation was not confirmed; check before retrying.')
+    return data
+
 def find_papers(base,token,cfg,arxiv_id='',document_id='',source_url='',title=''):
     target=ID_RE.search(arxiv_id) if arxiv_id else None
     if arxiv_id and not target: raise OutlineError('Invalid arXiv ID.')
     if not any((arxiv_id,document_id,source_url,title)): raise OutlineError('Provide a document identifier or title.')
-    documents=pages(base,token,'documents.list',{'collectionId':cfg['collection_id']}); matches=[]
-    for doc in documents:
-        if doc.get('parentDocumentId')!=cfg['papers_id'] or doc.get('archivedAt') or doc.get('deletedAt'): continue
-        meta=metadata_from_doc(doc,base,token)
-        candidate=ID_RE.search(meta.get('arxiv_id','')) or ID_RE.search(doc.get('title',''))
-        if ((target and candidate and candidate.group(1)==target.group(1)) or
-            (document_id and meta.get('document_id')==document_id) or
-            (source_url and meta.get('source_url','').rstrip('/')==source_url.rstrip('/')) or
-            (title and norm_title(title) in (norm_title(meta.get('title','')),norm_title(doc.get('title',''))))):
-            matches.append({'id':doc['id'],'title':doc.get('title',''),'url':urllib.parse.urljoin(base,doc.get('url',''))})
+    documents=paper_documents(base,token,cfg); matches=[]
+    for collection,doc in documents:
+        doc_title=doc.get('title','')
+        candidate_title=ID_RE.search(doc_title)
+        # Title/ID exact matches avoid reading unrelated document bodies. Other
+        # identifiers are checked against the metadata block, not body citations.
+        direct_title=bool(title and norm_title(title)==norm_title(doc_title))
+        direct_id=bool(target and candidate_title and candidate_title.group(1)==target.group(1))
+        if direct_title or direct_id:
+            matched=True
+        else:
+            if target and candidate_title and not any((document_id,source_url,title)):
+                continue
+            meta=metadata_from_doc(doc,base,token)
+            candidate=ID_RE.search(meta.get('arxiv_id',''))
+            matched=bool((target and candidate and candidate.group(1)==target.group(1)) or
+                (document_id and meta.get('document_id')==document_id) or
+                (source_url and meta.get('source_url','').rstrip('/')==source_url.rstrip('/')) or
+                (title and norm_title(title)==norm_title(meta.get('title',''))))
+        if matched:
+            matches.append({'id':doc['id'],'title':doc_title,'url':urllib.parse.urljoin(base,doc.get('url','')),'collection':collection['name']})
     return matches
 
 
@@ -293,20 +397,48 @@ def append(base,token,did,note,work):
     uploaded=insert_images(base,token,did,images,warnings)
     return {'status':'partial' if warnings else 'appended','id':did,'images_uploaded':uploaded,'warnings':warnings}
 
-def publish(base,token,cfg,kind,title,note,work):
-    text=note.read_text(encoding='utf-8'); converted,images,warnings=local_images(frontmatter(text),work)
-    parent=cfg['papers_id' if kind=='paper' else 'daily_id']; cid=cfg['collection_id']
-    existing=pages(base,token,'documents.list',{'collectionId':cid})
-    candidates=[x for x in existing if x.get('parentDocumentId')==parent and not x.get('deletedAt') and not x.get('archivedAt')]
-    target=ID_RE.search(title) if kind=='paper' else None
-    matching=[x for x in candidates if x.get('title')==title]
-    if not matching and target:
-        matching=[x for x in candidates if paper_id_from_document(x,base,token)==target.group(1)]
-    if matching: return {'status':'exists','id':matching[0]['id'],'url':urllib.parse.urljoin(base,matching[0].get('url','')),'warnings':['Existing document was not modified.']}
+def confirm_visible(base,token,cid,did,attempts=25,delay=1.0):
+    """Wait for the new collection and document to be visible to future searches.
+
+    Never retry a create: this only performs reads. Fail closed on API errors.
+    """
+    for attempt in range(attempts):
+        collections=pages(base,token,'collections.list')
+        if any(col.get('id')==cid for col in collections):
+            documents=pages(base,token,'documents.list',{'collectionId':cid})
+            if any(doc.get('id')==did for doc in documents): return True
+        if attempt+1<attempts:time.sleep(delay)
+    return False
+
+def publish(base,token,cfg,kind,title,note,work,topic=None):
+    text=note.read_text(encoding='utf-8'); metadata=note_metadata(text)
+    converted,images,warnings=local_images(frontmatter(text),work)
+    if kind=='paper':
+        # Search all managed topic collections and the legacy folder before
+        # creating a collection or a document. Never overwrite existing notes.
+        match_id=metadata.get('arxiv_id','') or (ID_RE.search(title).group(1) if ID_RE.search(title) else '')
+        matches=find_papers(base,token,cfg,arxiv_id=match_id,document_id=metadata.get('document_id',''),
+                            source_url=metadata.get('source_url',''),title=title)
+        if matches:return {'status':'exists',**matches[0],'warnings':['Existing document was not modified.']}
+        chosen=normalize_topic(topic) if topic else infer_topic(title,metadata)
+        collection=ensure_topic_collection(base,token,chosen)
+        cid=collection['id']; parent=None
+    else:
+        if topic:raise OutlineError('--topic is only supported for paper documents.')
+        chosen=None; parent=cfg['daily_id']; cid=cfg['collection_id']
+        existing=pages(base,token,'documents.list',{'collectionId':cid})
+        matches=[x for x in existing if x.get('parentDocumentId')==parent and x.get('title')==title and not x.get('deletedAt') and not x.get('archivedAt')]
+        if matches:return {'status':'exists','id':matches[0]['id'],'url':urllib.parse.urljoin(base,matches[0].get('url','')),'warnings':['Existing document was not modified.']}
     doc=create_doc(base,token,title,converted,cid,parent); did=doc['id']
     uploaded=insert_images(base,token,did,images,warnings)
-    return {'status':'partial' if warnings else 'created','id':did,'url':urllib.parse.urljoin(base,doc.get('url','')),'images_uploaded':uploaded,'warnings':warnings}
-
+    try:
+        if not confirm_visible(base,token,cid,did):
+            warnings.append('Document was created, but it is not yet visible to duplicate checks; inspect before retrying.')
+    except OutlineError as exc:
+        warnings.append('Document was created, but duplicate-check visibility could not be verified: '+str(exc))
+    result={'status':'partial' if warnings else 'created','id':did,'url':urllib.parse.urljoin(base,doc.get('url','')),'images_uploaded':uploaded,'warnings':warnings}
+    if chosen:result.update({'topic':chosen,'collection_id':cid})
+    return result
 
 def main():
     p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest='cmd',required=True)
@@ -315,7 +447,7 @@ def main():
     read=sub.add_parser('read'); read.add_argument('--id',required=True)
     conf=sub.add_parser('config'); conf.add_argument('--output',required=True)
     find=sub.add_parser('find'); find.add_argument('--arxiv-id',default=''); find.add_argument('--document-id',default=''); find.add_argument('--source-url',default=''); find.add_argument('--title',default='')
-    pub=sub.add_parser('publish'); pub.add_argument('--kind',choices=['paper','daily'],required=True); pub.add_argument('--title',required=True); pub.add_argument('--work-dir',required=True); pub.add_argument('--note',required=True)
+    pub=sub.add_parser('publish'); pub.add_argument('--kind',choices=['paper','daily'],required=True); pub.add_argument('--title',required=True); pub.add_argument('--work-dir',required=True); pub.add_argument('--note',required=True); pub.add_argument('--topic',help='Primary research topic (paper only)')
     app=sub.add_parser('append'); app.add_argument('--id',required=True); app.add_argument('--work-dir',required=True); app.add_argument('--note',required=True)
     args=p.parse_args()
     try:
@@ -333,7 +465,7 @@ def main():
             else:
                 work=Path(args.work_dir).resolve(strict=True); note=Path(args.note).resolve(strict=True)
                 if not work.is_dir() or not note.is_file() or not note.is_relative_to(work): raise OutlineError('Note must reside in the work directory.')
-                result=append(base,token,args.id,note,work) if args.cmd=='append' else publish(base,token,cfg,args.kind,args.title,note,work)
+                result=append(base,token,args.id,note,work) if args.cmd=='append' else publish(base,token,cfg,args.kind,args.title,note,work,args.topic)
         print(json.dumps(result,ensure_ascii=False)); return 2 if isinstance(result,dict) and result.get('status') in ('partial','exists') else 0
     except (OutlineError,OSError,ValueError) as exc:
         print(json.dumps({'status':'error','message':str(exc)},ensure_ascii=False),file=sys.stderr); return 1
