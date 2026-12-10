@@ -2,14 +2,14 @@
 
 ## 连接和安全
 
-从 `OUTLINE_TOKEN`、`OUTLINE_API_KEY` 或 macOS 钥匙串服务 `codex-paper-outline` / 账户 `paper-sync` 读取密钥；不得把密钥打印、写入仓库、笔记或聊天。目标地址从 `OUTLINE_BASE_URL` 或 `outline_settings.json` 读取。仅允许 HTTPS 或 loopback HTTP；本机测试实例为 `http://localhost:13030`，需要 SSH 隧道。未经用户确认不得对外暴露实例。
+从 `OUTLINE_TOKEN`、`OUTLINE_API_KEY` 或 macOS 钥匙串读取密钥（默认服务 `codex-paper-outline` / 账户 `paper-sync`，也可通过 `outline_settings.json` 中的 `keychain_service` 为不同工作区使用独立条目）；不得把密钥打印、写入仓库、笔记或聊天。目标地址从 `OUTLINE_BASE_URL` 或 `outline_settings.json` 读取。仅允许 HTTPS 或 loopback HTTP；本机测试实例为 `http://localhost:13030`，需要 SSH 隧道。未经用户确认不得对外暴露实例。
 
 首次初始化时，从现有 Notion 研究配置页**仅一次性**读研究兴趣到受限临时 YAML，不迁移密钥，不自动复制或覆盖既有论文。用户授权后配置好 Outline 个人 API 密钥，再执行：
 
 ```bash
 P="$HOME/.codex/skills/paper-analyze/scripts"
 <python> "$P/notion_store.py" config --output "<work>/research.yaml"
-<python> "$P/outline_client.py" init --url "http://localhost:13030" --research-file "<work>/research.yaml"
+<python> "$P/outline_client.py" init --url "<Outline地址>" --research-file "<work>/research.yaml" [--keychain-service "<独立钥匙串服务名>"]
 ```
 
 初始化创建或复用“论文研究”文档集与三个根文档“Research Interests 配置”“Paper Notes”“Daily Arxiv”。现有 Paper Notes 是历史位置；新论文会按主要课题写入单独的文档集，不自动移动既有笔记。**新建文档集授予工作区成员读写权限**以便共创；已有同名内容不会被覆盖。不得将凭据上传到配置页。成功后保存无密钥的 `outline_settings.json`，从此默认使用 Outline，不自动回退到 Notion。失败时保留远程现有数据；超时先检查，再决定是否重试。
@@ -27,6 +27,10 @@ P="$HOME/.codex/skills/paper-analyze/scripts"
 研究配置含 `migration_pending: true` 时代表尚未完成迁移；此时停止基于研究兴趣的论文分析和日报，不得使用示例配置或回退到旧数据库。需要用户恢复配置页或明确授权一次性迁移来源。
 
 配置、查重和笔记直接从 Outline 读取；仅将本次 YAML、PDF、JSON、Markdown 和图片暂存工作目录并清理。不读取本地旧知识库。页面元数据用 Outline 可折叠区域保留，本地图像上传后在原位插入。`partial` 或非零状态须说明具体未完成内容；不得当成功。增补只使用带 revision 检查的 append，不覆盖用户编辑。只有用户明确要求才追加已有文档。
+
+## 文档集式路由
+
+已有工作区可以在 `outline_settings.json` 中设置 `daily_collection_id`，日报将写入该文档集根目录（不需要旧版 `daily_id` 文件夹）；`collection_id` 指含研究兴趣的集合，`research_id` 指配置文档。课题集合的 World Model/WM、World Action Model/WAM 和 Vision Language Model/Multimodal & Vision-Language 视为同义名称，复用已有集合并纳入查重；如果同义集合不止一个则停止并要求处理。Get Started 不用于写论文。不会改变已有集合权限或移动内容。
 
 ## Outline 论文分析流程
 

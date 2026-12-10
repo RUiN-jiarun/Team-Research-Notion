@@ -33,12 +33,14 @@ def read_settings():
     except (OSError, ValueError) as exc: raise OutlineError('Cannot read Outline configuration.') from exc
 
 
-def get_token():
+def get_token(keychain_service=None):
     token=os.environ.get('OUTLINE_TOKEN') or os.environ.get('OUTLINE_API_KEY')
     if token: return token
+    service=keychain_service or KEYCHAIN_SERVICE
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,100}',service): raise OutlineError('Invalid keychain service name.')
     if sys.platform=='darwin':
         try:
-            p=subprocess.run(['/usr/bin/security','find-generic-password','-s',KEYCHAIN_SERVICE,'-a',KEYCHAIN_ACCOUNT,'-w'],capture_output=True,text=True,timeout=10,check=False)
+            p=subprocess.run(['/usr/bin/security','find-generic-password','-s',service,'-a',KEYCHAIN_ACCOUNT,'-w'],capture_output=True,text=True,timeout=10,check=False)
             if p.returncode==0 and p.stdout.strip(): return p.stdout.strip()
         except (OSError,subprocess.TimeoutExpired): pass
     raise OutlineError('Outline API key unavailable; configure OUTLINE_TOKEN or the macOS Keychain.')
@@ -106,9 +108,9 @@ def save_settings(data):
 
 def settings_context():
     cfg=read_settings(); base=base_url(os.environ.get('OUTLINE_BASE_URL') or cfg.get('base_url') or 'http://localhost:13030')
-    token=get_token()
-    if not all(cfg.get(x) for x in ('collection_id','research_id','papers_id','daily_id')):
-        raise OutlineError('Outline destination is not configured; run init after configuring its API key.')
+    token=get_token(cfg.get('keychain_service'))
+    if not all(cfg.get(x) for x in ('collection_id','research_id')) or not (cfg.get('daily_collection_id') or (cfg.get('papers_id') and cfg.get('daily_id'))):
+        raise OutlineError('Outline destination is not configured; configure research and daily destinations.')
     return cfg,base,token
 
 
@@ -120,7 +122,7 @@ def create_doc(base,token,title,text,collection_id,parent_id=None):
     return data
 
 
-def init(base,token,config_file,collection_name='论文研究'):
+def init(base,token,config_file,collection_name='论文研究',keychain_service=None):
     research=Path(config_file).read_text(encoding='utf-8')
     if not research.strip(): raise OutlineError('Research config is empty.')
     if re.search(r'(?im)^\s*(?:semantic_scholar_api_key|api_key|secret|password|token)\s*:',research):
@@ -143,6 +145,9 @@ def init(base,token,config_file,collection_name='论文研究'):
     papers=find_or_create('Paper Notes','论文分析笔记保存在此文档下。')
     daily=find_or_create('Daily Arxiv','每日论文推荐保存在此文档下。')
     cfg={'base_url':base,'collection_id':cid,'research_id':research_doc['id'],'papers_id':papers['id'],'daily_id':daily['id']}
+    if keychain_service:
+        if not re.fullmatch(r'[A-Za-z0-9._-]{1,100}',keychain_service):raise OutlineError('Invalid keychain service name.')
+        cfg['keychain_service']=keychain_service
     save_settings(cfg)
     return {'status':'configured','collection_id':cid,'papers_id':papers['id'],'daily_id':daily['id'],'research_id':research_doc['id'],'collection_permission':'read_write'}
 
@@ -271,6 +276,7 @@ def normalize_topic(value):
         'wam':'WAM','world action model':'WAM','world action models':'WAM','世界动作模型':'WAM',
         'gs':'GS','3dgs':'GS','4dgs':'GS','gaussian splatting':'GS','高斯泼溅':'GS',
         '3d vision':'3D Vision','三维视觉':'3D Vision',
+        'vision language model':'Multimodal & Vision-Language','vlm':'Multimodal & Vision-Language',
         'diffusion':'Diffusion Models','diffusion models':'Diffusion Models','扩散模型':'Diffusion Models',
     }
     canonical=aliases.get(value.casefold())
@@ -304,13 +310,21 @@ def infer_topic(title,metadata):
     return '其他'
 
 
+def topic_collection_name(name):
+    try:
+        canonical=normalize_topic(name)
+    except OutlineError:
+        return None
+    return canonical if canonical in TOPIC_NAMES else None
+
+
 def paper_collections(base,token,cfg):
     """Discover shared topic collections and the old Paper Notes location."""
     collections=pages(base,token,'collections.list'); found=[]; seen=set()
     for col in collections:
         cid=col.get('id'); name=col.get('name',''); description=col.get('description') or ''
         is_legacy=cid==cfg['collection_id']
-        is_topic=(name.casefold() in {x.casefold() for x in TOPIC_NAMES} or TOPIC_MARKER in description)
+        is_topic=(topic_collection_name(name) is not None or TOPIC_MARKER in description)
         if cid and cid not in seen and not col.get('archivedAt') and not col.get('deletedAt') and (is_legacy or is_topic):
             found.append({'id':cid,'name':name,'legacy':is_legacy}); seen.add(cid)
     if cfg['collection_id'] not in seen:
@@ -325,7 +339,7 @@ def paper_documents(base,token,cfg):
         items=pages(base,token,'documents.list',{'collectionId':col['id']})
         for doc in items:
             if doc.get('deletedAt') or doc.get('archivedAt'): continue
-            if col['legacy'] and doc.get('parentDocumentId')!=cfg['papers_id']:continue
+            if col['legacy'] and (not cfg.get('papers_id') or doc.get('parentDocumentId')!=cfg['papers_id']):continue
             docs.append((col,doc))
     return docs
 
@@ -333,7 +347,7 @@ def paper_documents(base,token,cfg):
 def ensure_topic_collection(base,token,topic):
     topic=normalize_topic(topic)
     collections=pages(base,token,'collections.list')
-    found=[x for x in collections if x.get('name','').casefold()==topic.casefold() and not x.get('archivedAt') and not x.get('deletedAt')]
+    found=[x for x in collections if (x.get('name','').casefold()==topic.casefold() or (topic in TOPIC_NAMES and topic_collection_name(x.get('name',''))==topic)) and not x.get('archivedAt') and not x.get('deletedAt')]
     if len(found)>1:raise OutlineError('Multiple topic collections have the same name; resolve before publishing.')
     if found:
         existing=found[0]
@@ -425,7 +439,9 @@ def publish(base,token,cfg,kind,title,note,work,topic=None):
         cid=collection['id']; parent=None
     else:
         if topic:raise OutlineError('--topic is only supported for paper documents.')
-        chosen=None; parent=cfg['daily_id']; cid=cfg['collection_id']
+        chosen=None
+        cid=cfg.get('daily_collection_id') or cfg['collection_id']
+        parent=None if cfg.get('daily_collection_id') else cfg['daily_id']
         existing=pages(base,token,'documents.list',{'collectionId':cid})
         matches=[x for x in existing if x.get('parentDocumentId')==parent and x.get('title')==title and not x.get('deletedAt') and not x.get('archivedAt')]
         if matches:return {'status':'exists','id':matches[0]['id'],'url':urllib.parse.urljoin(base,matches[0].get('url','')),'warnings':['Existing document was not modified.']}
@@ -442,7 +458,7 @@ def publish(base,token,cfg,kind,title,note,work,topic=None):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest='cmd',required=True)
-    initp=sub.add_parser('init'); initp.add_argument('--research-file',required=True); initp.add_argument('--url',default='http://localhost:13030'); initp.add_argument('--collection',default='论文研究')
+    initp=sub.add_parser('init'); initp.add_argument('--research-file',required=True); initp.add_argument('--url',default='http://localhost:13030'); initp.add_argument('--collection',default='论文研究'); initp.add_argument('--keychain-service',default=None)
     sub.add_parser('list')
     read=sub.add_parser('read'); read.add_argument('--id',required=True)
     conf=sub.add_parser('config'); conf.add_argument('--output',required=True)
@@ -451,7 +467,7 @@ def main():
     app=sub.add_parser('append'); app.add_argument('--id',required=True); app.add_argument('--work-dir',required=True); app.add_argument('--note',required=True)
     args=p.parse_args()
     try:
-        if args.cmd=='init': result=init(base_url(args.url),get_token(),args.research_file,args.collection)
+        if args.cmd=='init': result=init(base_url(args.url),get_token(args.keychain_service),args.research_file,args.collection,args.keychain_service)
         else:
             cfg,base,token=settings_context()
             if args.cmd=='list': result=pages(base,token,'documents.list',{'collectionId':cfg['collection_id']})

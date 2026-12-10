@@ -13,6 +13,25 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 import outline_client as c
 
 class OutlineTests(unittest.TestCase):
+ def test_workspace_specific_keychain_service(self):
+  result=mock.Mock(returncode=0,stdout='private-token\n')
+  with mock.patch.dict(os.environ,{},clear=True),mock.patch.object(c.sys,'platform','darwin'),mock.patch.object(c.subprocess,'run',return_value=result) as run:
+   self.assertEqual(c.get_token('codex-paper-outline-new'),'private-token')
+   self.assertIn('codex-paper-outline-new',run.call_args.args[0])
+  with mock.patch.dict(os.environ,{},clear=True):
+   with self.assertRaises(c.OutlineError):c.get_token('../invalid')
+ def test_settings_context_selects_the_workspace_key(self):
+  cfg={'base_url':'http://127.0.0.1:13031','collection_id':'c','research_id':'r','papers_id':'p','daily_id':'d','keychain_service':'codex-paper-outline-new'}
+  with mock.patch.dict(os.environ,{},clear=True),mock.patch.object(c,'read_settings',return_value=cfg),mock.patch.object(c,'get_token',return_value='token') as get:
+   data,base,token=c.settings_context()
+  get.assert_called_once_with('codex-paper-outline-new');self.assertEqual(base,'http://127.0.0.1:13031')
+ def test_init_records_the_selected_keychain_service(self):
+  with tempfile.TemporaryDirectory() as d:
+   research=Path(d)/'r.yaml'; research.write_text('language: zh\n'); target=Path(d)/'settings.json'
+   docs=[{'id':'cfg','title':'Research Interests 配置'},{'id':'p','title':'Paper Notes'},{'id':'d','title':'Daily Arxiv'}]
+   with mock.patch.object(c,'SETTINGS',target),mock.patch.object(c,'api',return_value={'data':{}}),mock.patch.object(c,'pages',side_effect=[[{'id':'c','name':'论文研究'}],docs]):
+    c.init('http://127.0.0.1:13031','new-token',research,keychain_service='codex-paper-outline-new')
+   self.assertEqual(json.loads(target.read_text())['keychain_service'],'codex-paper-outline-new')
  def test_origin_security(self):
   self.assertEqual(c.base_url('http://localhost:13030/'),'http://localhost:13030')
   self.assertEqual(c.base_url('https://wiki.example.com'),'https://wiki.example.com')
@@ -141,6 +160,29 @@ class OutlineTests(unittest.TestCase):
    with mock.patch.object(c,'find_papers',return_value=[{'id':'old','title':'Motion Policy','collection':'GS','url':'/doc/old'}]),mock.patch.object(c,'ensure_topic_collection') as ensure,mock.patch.object(c,'create_doc') as create:
     result=c.publish('http://localhost:13030','t',cfg,'paper','Motion Policy',note,work,topic='WAM')
    self.assertEqual(result['status'],'exists');ensure.assert_not_called();create.assert_not_called()
+ def test_existing_workspace_topic_aliases_are_reused_and_searched(self):
+  cfg={'collection_id':'setup','daily_collection_id':'daily','research_id':'r'}
+  cols=[{'id':'setup','name':'Get Started'}, {'id':'wm','name':'World Model'}, {'id':'wam','name':'World Action Model'}, {'id':'vlm','name':'Vision Language Model'}, {'id':'daily','name':'Daily Arxiv'}]
+  with mock.patch.object(c,'pages',return_value=cols),mock.patch.object(c,'api') as api:
+   self.assertEqual(c.ensure_topic_collection('b','t','WM')['id'],'wm')
+   self.assertEqual(c.ensure_topic_collection('b','t','WAM')['id'],'wam')
+   self.assertEqual(c.ensure_topic_collection('b','t','Multimodal & Vision-Language')['id'],'vlm')
+   self.assertEqual({x['id'] for x in c.paper_collections('b','t',cfg)},{'setup','wm','wam','vlm'})
+   api.assert_not_called()
+ def test_daily_collection_root_route_and_deduplication(self):
+  with tempfile.TemporaryDirectory() as d:
+   work=Path(d).resolve(); note=work/'daily.md';note.write_text('# Daily');cfg={'collection_id':'setup','daily_collection_id':'daily'}
+   with mock.patch.object(c,'pages',return_value=[]),mock.patch.object(c,'confirm_visible',return_value=True),mock.patch.object(c,'create_doc',return_value={'id':'doc','url':'/doc/a'}) as create:
+    result=c.publish('http://localhost:13030','t',cfg,'daily','2026-12-10',note,work)
+   self.assertEqual(create.call_args.args[-2:],('daily',None));self.assertEqual(result['status'],'created')
+   doc={'id':'existing','title':'2026-12-10','parentDocumentId':None,'url':'/doc/b'}
+   with mock.patch.object(c,'pages',return_value=[doc]),mock.patch.object(c,'create_doc') as create:
+    self.assertEqual(c.publish('http://localhost:13030','t',cfg,'daily','2026-12-10',note,work)['status'],'exists')
+    create.assert_not_called()
+ def test_collection_settings_require_no_deleted_parent_document(self):
+  cfg={'base_url':'http://127.0.0.1:13031','collection_id':'setup','research_id':'r','daily_collection_id':'daily'}
+  with mock.patch.dict(os.environ,{},clear=True),mock.patch.object(c,'read_settings',return_value=cfg),mock.patch.object(c,'get_token',return_value='t'):
+   self.assertEqual(c.settings_context()[0],cfg)
  def test_visibility_wait_is_read_only_and_bounded(self):
   responses=[[], [{'id':'topic'}], [], [{'id':'topic'}], [{'id':'doc'}]]
   with mock.patch.object(c,'pages',side_effect=responses),mock.patch.object(c.time,'sleep'):
