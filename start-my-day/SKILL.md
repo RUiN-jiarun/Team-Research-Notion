@@ -24,7 +24,7 @@ Notion 是配置、既有笔记和报告的唯一持久存储；不读取或写�
 
 ## 执行
 
-1. 明确目标日期，创建仅用于本次运行的临时工作目录 `<work>`，权限限制为当前用户。先读取 Notion 配置，并使用 `notion_store.py list --kind daily` 查询每日推荐目标父页面的已有报告；同日期已有报告时不覆盖，向用户报告现有链接（除非用户明确要求针对性更新）。通过 Notion 列表/搜索查已分析论文，不扫描本地。
+1. 明确目标日期，创建仅用于本次运行的临时工作目录 `<work>`，权限限制为当前用户。先读取 Notion 配置，并使用 `notion_store.py list --kind daily` 查询每日推荐目标父页面的已有报告；同日期已有报告时不覆盖，向用户报告现有链接（除非用户明确要求针对性更新）。日报列表只读取父页面的直接子页标题，不打开历史日报正文；论文查重留到步骤 4 一次批量执行，不提前逐篇扫描，不扫描本地。
 2. 保持原搜索程序和参数；以下 `<python>` 必须能导入 PyYAML：
 
    ```bash
@@ -36,5 +36,5 @@ Notion 是配置、既有笔记和报告的唯一持久存储；不读取或写�
    ```
 
 3. 阅读输出，按实际结果与评分撰写推荐；不能从摘要得出事实时写未知。对 top-10 用 `scripts/fetch_paper_figures.py --ids "<id1,id2,...>" --output-dir "<work>/images" --index "<work>/figures_index.json"` 抓图，结合 caption 挑选，不调用深度精读。使用普通 Markdown 指向工作目录内图片（例如 `![图注](images/xxx.png)`），以便发布器在对应位置上传。
-4. 用 `notion_store.py find --arxiv-id <id>` 按 ID 在 Notion 查已有笔记；引用真实 Notion 页面 URL，不能伪造 Obsidian wikilink。为本次报告写 `<work>/daily.md`（中文标题 `YYYY-MM-DD论文推荐`，英文 `YYYY-MM-DD-paper-recommendations`），注明原始论文链接及评分证据边界。已有报告/笔记不会被静默覆盖。
+4. 收集本次推荐论文的全部 arXiv ID，一次执行 `notion_store.py find-many --arxiv-ids <id1> <id2> ...` 批量查重；不得在 top-10 循环中反复执行单篇 `find`。脚本只读取一次最新标题清单并在进程内匹配，结果只含各 ID 的匹配摘要；不需要查看或补充已有笔记时，不读取它们的正文。引用真实 Notion 页面 URL，不能伪造 Obsidian wikilink。为本次报告写 `<work>/daily.md`（中文标题 `YYYY-MM-DD论文推荐`，英文 `YYYY-MM-DD-paper-recommendations`），注明原始论文链接及评分证据边界。已有报告/笔记不会被静默覆盖。
 5. 调用 `notion_publish.py --work-dir "<work>" --note "<work>/daily.md" --kind daily --title "<上述标题>"` 直接创建 Notion 页面。报告实际返回的 `created`、`exists`、`partial` 或错误，核对图片及链接；最终向用户提供 Notion URL。清理临时工作目录。

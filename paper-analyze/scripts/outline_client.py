@@ -428,6 +428,8 @@ def publish(base,token,cfg,kind,title,note,work,topic=None):
     text=note.read_text(encoding='utf-8'); metadata=note_metadata(text)
     converted,images,warnings=local_images(frontmatter(text),work)
     if kind=='paper':
+        from paper_naming import paper_title
+        title=paper_title(title,metadata)
         # Search all managed topic collections and the legacy folder before
         # creating a collection or a document. Never overwrite existing notes.
         match_id=metadata.get('arxiv_id','') or (ID_RE.search(title).group(1) if ID_RE.search(title) else '')

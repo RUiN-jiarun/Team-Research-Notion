@@ -26,7 +26,9 @@ arXiv / Semantic Scholar / 论文 PDF
 - `start-my-day` 沿用现有检索与评分程序，默认推荐前 10 篇；不会自动精读。
 - `paper-analyze` 保留已有的研究评价维度，读取全文并标注证据边界。
 - YAML 元数据默认收在折叠区；本地图像上传后插入正文对应位置。
-- 在目标页面发现同名页面时跳过，不自动覆盖；明确要求增补时可追加内容。
+- 论文按课题写入 Notion 数据库中的课题页面，arXiv 论文命名为 `arXiv ID - 文章名称`；非 arXiv 来源不编造 ID。
+- arXiv 查重优先使用标题清单；每日推荐一次批量匹配全部 ID，不逐篇读取全库正文。
+- 查重命中或目标页面已有同名页面时跳过，不自动覆盖；明确要求增补时可追加内容。
 - 网络、权限或图片上传失败时报告，不以本地缓存冒充成功。
 
 ## 目录结构
@@ -86,8 +88,9 @@ done
 ### 1. 创建连接并授权页面
 
 1. 在 [Notion 开发者门户](https://www.notion.so/profile/integrations)创建内部连接，启用读取、插入和更新内容权限。
-2. 创建一个普通 Notion 页面，作为论文笔记父页面；在页面的 **连接 / Connections** 中添加该连接。
-3. 获取父页面的 UUID。父页面必须是已共享给连接的普通页面，而不是数据库 ID。
+2. 创建研究兴趣配置页、日报父页面，以及兼容旧笔记的普通页面；在各页面的 **连接 / Connections** 中添加该连接。
+3. 新建一个数据库作为课题目录（例如命名为 `Paper Reading`），并授权同一连接。每条数据库记录代表一个课题，论文是课题页面下的直接子页面。
+4. 普通页面 ID 与数据库/数据源 ID 用途不同，不能互换。新论文写入课题页面，兼容入口仅用于查找旧笔记。
 
 ### 2. 配置三个页面
 
@@ -105,6 +108,23 @@ python3 "$HOME/.codex/skills/paper-analyze/scripts/configure_notion.py" \
 脚本先只读检查页面访问权限和研究配置 YAML，再将三个页面 ID 写入已忽略的本机 `notion_settings.json`；不保存密钥、不创建测试页面。**只读检查不能证明有写入权限**，首次写入时仍需验证。页面链接或 UUID 也可以直接写入配置文件，格式见 `paper-analyze/notion_settings.example.json`。
 
 `NOTION_PARENT_PAGE_ID` 仍可作为旧版的共同父页面后备；分页面配置优先于通用后备。同名环境变量优先于配置文件；若同名环境变量覆盖本次设置，配置脚本会提示。
+
+### 课题数据库配置（必需）
+
+`configure_notion.py` 配置上述三个普通页面；课题数据库还需在同一个本机 `notion_settings.json` 中设置：
+
+```json
+{
+  "NOTION_TOPIC_DATABASE_ID": "YOUR_TOPIC_DATABASE_UUID",
+  "NOTION_TOPIC_DATA_SOURCE_ID": "YOUR_TOPIC_DATA_SOURCE_UUID"
+}
+```
+
+在已有 JSON 中添加这两个字段，不要覆盖原来的页面配置。完整占位示例见 [`paper-analyze/notion_settings.example.json`](paper-analyze/notion_settings.example.json)。
+
+数据库 ID 可从链接获得；数据源 ID 可通过 Notion API `GET /v1/databases/{database_id}` 的 `data_sources` 读取。若数据库有多个数据源，需要明确选择用于存放课题的那个，不能猜测。数据库只需有一个标题属性；程序会读取其实际名称，不要求叫 `Name` 或 `名称`。
+
+课题页面可预先创建，例如 `World Model`、`World Action Model`、`3D Vision`；发布新课题时程序也可在该数据库中创建。命名同义词会复用已有课题页，重复同义课题会报错，不主动改变现有页面权限。
 
 ### 3. 安全提供密钥
 
@@ -133,9 +153,19 @@ $extract-paper-images 2610.27604
 python3 paper-analyze/scripts/notion_store.py list
 python3 paper-analyze/scripts/notion_store.py list --kind daily
 python3 paper-analyze/scripts/notion_store.py find --arxiv-id 2610.27604
+python3 paper-analyze/scripts/notion_store.py find-many --arxiv-ids 2610.27604 2611.23417
 ```
 
 完整的直接读写命令与限制见 [`paper-analyze/references/notion.md`](paper-analyze/references/notion.md)。研究结果依赖原文可访问性；摘要、论文主张和模型推断应分别标明，不应把评分当作独立复现结果。
+
+## 查重性能与边界
+
+- `find --arxiv-id`：读取课题下的直接子页标题，标准命名的论文不读取正文；异常标题回退到元数据，并检查异常页面的子页。
+- `find-many --arxiv-ids ...`：一次清单匹配多个 ID，推荐用于日报或批量分析，避免逐篇重复扫描。
+- `list` / `list --kind daily`：默认仅列标题，不打开每篇论文或历史日报。需要完整层级时用 `list --recursive`。
+- 非 arXiv 的来源 URL、document ID 和完整标题查重仍使用递归元数据匹配，避免因页面简称不同而漏查。
+- 标准命名的论文页默认视为叶子。若手动在论文页内另建论文子页或怀疑标题与元数据不一致，用 `find --deep` / `find-many --deep` 完整检查。
+- 清单仅在单次命令进程内存在，不维护本地持久索引。发布前重新获取最新清单；网络/权限/分页异常时停止，而不是返回“未找到”。查重与创建不是原子操作，多人并发仍可能重复。
 
 ## 测试
 

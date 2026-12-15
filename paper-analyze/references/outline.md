@@ -19,7 +19,7 @@ P="$HOME/.codex/skills/paper-analyze/scripts"
 <python> "$P/outline_client.py" list
 <python> "$P/outline_client.py" find --arxiv-id "<id>"  # 也可按 --document-id、--source-url、--title 查重
 <python> "$P/outline_client.py" read --id "<uuid>"
-<python> "$P/outline_client.py" publish --kind paper --topic "<主要课题>" --title "<论文标题 (arxiv-id)>" --work-dir "<work>" --note "<work>/note.md"
+<python> "$P/outline_client.py" publish --kind paper --topic "<主要课题>" --title "<arXiv ID - 文章名称>" --work-dir "<work>" --note "<work>/note.md"
 <python> "$P/outline_client.py" publish --kind daily --title "<日期论文推荐>" --work-dir "<work>" --note "<work>/daily.md"
 <python> "$P/outline_client.py" append --id "<uuid>" --work-dir "<work>" --note "<work>/supplement.md"
 ```
@@ -44,7 +44,7 @@ P="$HOME/.codex/skills/paper-analyze/scripts"
 - `3D Vision`：以三维重建、深度、几何或新视角合成为主要目标且不以上述更具体方向为主。
 - 其他方向可选已配置的具体领域名，例如 `Diffusion Models`、`Multimodal & Vision-Language`、`Agents & Autonomous Systems`、`Reinforcement Learning`、`Foundation Models & LLM`；难以判断时使用 `其他`，不要硬猜。
 
-例如 ChronoLatent 主要是动态新视角合成；其 Gaussian 头只是辅助监督，应优先归到 `3D Vision` 而不是 `GS`。分类用于组织，不改变阅读、评分或分析结果。生成带 `![说明](images/文件.png)` 的临时笔记，题名含 arXiv ID。脚本在目标课题文档集不存在时创建工作区成员可读写的文档集；已有同名文档集的权限不变。若未传 `--topic`，脚本仅按标题和 frontmatter 的 domain 保守回退，不保证等同完整语义判断。
+例如 ChronoLatent 主要是动态新视角合成；其 Gaussian 头只是辅助监督，应优先归到 `3D Vision` 而不是 `GS`。分类用于组织，不改变阅读、评分或分析结果。生成带 `![说明](images/文件.png)` 的临时笔记，arXiv 论文题名使用 `arXiv ID - 文章名称`；非 arXiv 资料直接使用标题。脚本在目标课题文档集不存在时创建工作区成员可读写的文档集；已有同名文档集的权限不变。若未传 `--topic`，脚本仅按标题和 frontmatter 的 domain 保守回退，不保证等同完整语义判断。
 
 查重或连接失败时停止；已有笔记仅在明确要求时使用 `append`，**不自动移动旧笔记**。输出实际课题文档集、链接、图片上传状态和证据边界。新文档创建后会等待其在列表可见；如果返回 `partial`，先检查文档是否存在再重试。并发检查并非原子操作，多人同时上传同一论文仍可能产生重复。
 

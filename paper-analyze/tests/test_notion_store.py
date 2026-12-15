@@ -12,7 +12,7 @@ class StoreTest(unittest.TestCase):
  def test_search_by_id_uses_stable_id_and_reads_remote(self):
   blocks=[{'id':'a','child_page':{'title':'Example Paper'}},{'id':'b','child_page':{'title':'Other'}}]
   mds={'a':'```yaml\narxiv_id: "2611.23417"\ntitle: "Example Paper"\n```','b':'No metadata, but references arxiv_id: 2611.23417'}
-  with mock.patch.object(store,'walk_pages',return_value=blocks),mock.patch.object(store,'read_markdown',side_effect=lambda id,t:mds[id]):
+  with mock.patch.object(store,'paper_pages',return_value=blocks),mock.patch.object(store,'read_markdown',side_effect=lambda id,t:mds[id]),mock.patch.object(store,'children_pages',return_value=[]):
    results=store.find_notes('t','parent',paper_id='2611.23417v2')
   self.assertEqual([r['id'] for r in results],['a'])
  def test_incomplete_read_fails_closed(self):
@@ -34,10 +34,10 @@ class StoreTest(unittest.TestCase):
    self.assertNotIn('replace_content',payload)
  def test_daily_list_uses_daily_parent(self):
   output=io.StringIO()
-  with mock.patch.object(store,'token',return_value='t'), mock.patch.object(store.n,'parent_id',return_value='daily-parent') as parent, mock.patch.object(store.n,'normalize_id',side_effect=lambda x:x), mock.patch.object(store,'walk_pages',return_value=[]) as walk, mock.patch.object(sys,'argv',['store','list','--kind','daily']), contextlib.redirect_stdout(output):
+  with mock.patch.object(store,'token',return_value='t'), mock.patch.object(store.n,'parent_id',return_value='daily-parent') as parent, mock.patch.object(store.n,'normalize_id',side_effect=lambda x:x), mock.patch.object(store,'children_pages',return_value=[]) as walk, mock.patch.object(sys,'argv',['store','list','--kind','daily']), contextlib.redirect_stdout(output):
    rc=store.main()
   self.assertEqual(rc,0); parent.assert_called_once_with('daily'); walk.assert_called_once_with('daily-parent','t'); self.assertEqual(json.loads(output.getvalue()),[])
  def test_no_false_success_if_remote_search_fails(self):
-  with mock.patch.object(store,'walk_pages',side_effect=store.n.NotionError('offline')):
+  with mock.patch.object(store,'paper_pages',side_effect=store.n.NotionError('offline')):
    with self.assertRaises(store.n.NotionError): store.find_notes('t','p',paper_id='1234.5678')
 if __name__=='__main__': unittest.main()

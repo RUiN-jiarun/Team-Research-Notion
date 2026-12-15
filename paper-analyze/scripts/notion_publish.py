@@ -17,6 +17,11 @@ import urllib.parse
 import urllib.request
 import uuid
 
+# Imports from companion scripts must share the same NotionError class when
+# this file is executed as a CLI rather than imported as a module.
+if __name__ == '__main__':
+    sys.modules['notion_publish'] = sys.modules[__name__]
+
 API = 'https://api.notion.com/v1'
 VERSION = '2026-12-01'
 SETTINGS_FILE = Path(__file__).resolve().parent.parent / 'notion_settings.json'
@@ -314,6 +319,35 @@ def publish(note, vault, parent, token, title):
             'url': page.get('url'), 'images_uploaded': uploaded, 'warnings': warnings}
 
 
+def publish_paper(note, vault, parent, token, title, topic=None):
+    """Deduplicate across the full paper tree before routing into a topic page."""
+    import notion_store as store
+    import notion_topics as topics
+    import outline_client as outline
+    fields = outline.note_metadata(note.read_text(encoding='utf-8'))
+    from paper_naming import paper_title
+    try:
+        title = paper_title(title, fields)
+    except ValueError as exc:
+        raise NotionError(str(exc)) from exc
+    matches = store.find_notes(token, parent, paper_id=fields.get('arxiv_id', ''),
+                               document_id=fields.get('document_id', ''),
+                               source_url=fields.get('source_url', ''),
+                               title=fields.get('title') or title)
+    if matches:
+        return {'status': 'exists', 'matches': matches,
+                'warnings': ['Existing matching paper(s); no page was created.']}
+    try:
+        chosen = outline.normalize_topic(topic) if topic else outline.infer_topic(title, fields)
+    except outline.OutlineError as exc:
+        raise NotionError(str(exc)) from exc
+    target = topics.ensure_topic(parent, token, chosen)
+    result = publish(note, vault, target['id'], token, title)
+    result.update({'topic': chosen, 'topic_page': target['title'],
+                   'topic_url': 'https://www.notion.so/' + target['id'].replace('-', '')})
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--note', required=True, help='Existing Obsidian Markdown note')
@@ -321,6 +355,7 @@ def main():
     parser.add_argument('--vault', default=None, help='Legacy: Obsidian vault root')
     parser.add_argument('--kind', choices=('daily', 'paper'), required=True)
     parser.add_argument('--title', help='Notion title (defaults to note filename)')
+    parser.add_argument('--topic', help='Primary research topic (paper only)')
     args = parser.parse_args()
     token = notion_token()
     parent = parent_id(args.kind)
@@ -335,7 +370,10 @@ def main():
         title = args.title or note.stem
         if not title or len(title) > 2000:
             raise NotionError('Title must contain 1–2000 characters.')
-        result = publish(note, vault, parent, token, title)
+        if args.kind == 'daily' and args.topic:
+            raise NotionError('--topic is only supported for paper notes.')
+        result = (publish_paper(note, vault, parent, token, title, args.topic)
+                  if args.kind == 'paper' else publish(note, vault, parent, token, title))
         print(json.dumps(result, ensure_ascii=False))
         return 0 if result['status'] == 'created' else 2
     except (NotionError, OSError, UnicodeError) as exc:
